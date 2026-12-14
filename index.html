@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kanban board</title>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root { color-scheme: light; --board:#e6ecef; --lane:#d5dee3; --ink:#1d2a44; --note:#1d2a44; --todo:#ffe57a; --doing:#b9dcff; --done:#c5ecbd; --field:#fff; }
+@media (prefers-color-scheme: dark) {
+  :root { color-scheme: dark; --board:#17202b; --lane:#202c3a; --ink:#e8eef4; --field:#2a3849; }
+}
+* { box-sizing: border-box; }
+body { margin:0; padding:1.5rem; background:var(--board); color:var(--ink); font:1rem/1.4 "Atkinson Hyperlegible", system-ui, sans-serif; }
+header, main { max-width:70rem; margin:0 auto; }
+h1 { margin:0 0 1rem; }
+form { display:flex; gap:.5rem; margin-bottom:1.5rem; max-width:34rem; }
+input, button { font:inherit; color:inherit; border:2px solid var(--ink); border-radius:4px; padding:.5rem .75rem; background:var(--field); }
+input { flex:1; min-width:0; }
+button { cursor:pointer; }
+:focus-visible { outline:3px solid #e0475b; outline-offset:2px; }
+main { display:grid; grid-template-columns:repeat(3,1fr); gap:1rem; align-items:stretch; }
+section { background:var(--lane); padding:.75rem; min-height:18rem; border-top:8px solid var(--tape); }
+section.over { outline:3px dashed var(--ink); }
+[data-col=todo] { --tape:var(--todo); }
+[data-col=doing] { --tape:var(--doing); }
+[data-col=done] { --tape:var(--done); }
+h2 { font-size:1.1rem; margin:0 0 .75rem; display:flex; justify-content:space-between; }
+ul { list-style:none; margin:0; padding:0; min-height:12rem; }
+li { background:var(--tape); color:var(--note); padding:.75rem; margin-bottom:.75rem; box-shadow:2px 3px 0 rgba(0,0,0,.18); cursor:grab; }
+li p { margin:0 0 .5rem; overflow-wrap:anywhere; }
+li button { background:transparent; border-width:1px; border-color:var(--note); color:var(--note); padding:.15rem .6rem; margin-right:.35rem; font-size:.9rem; }
+.empty { opacity:.7; }
+@media (max-width:40rem) { main { grid-template-columns:1fr; } section, ul { min-height:0; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Kanban board</h1>
+  <form id="add">
+    <input id="text" aria-label="New task" placeholder="What needs doing?" maxlength="200" required>
+    <button>Add task</button>
+  </form>
+  <p id="warning" role="alert" hidden>This browser couldn’t save your board, so changes may be lost when you close the page.</p>
+</header>
+<main id="board"></main>
+<script>
+const COLUMNS = { todo: "To do", doing: "Doing", done: "Done" };
+const KEY = "kanban-tasks";
+const board = document.getElementById("board");
+let tasks = load();
+
+function load() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(KEY));
+    return Array.isArray(saved) ? saved.filter(t => t && typeof t.text === "string" && Object.hasOwn(COLUMNS, t.col)) : [];
+  } catch { return []; }
+}
+
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(tasks)); }
+  catch { document.getElementById("warning").hidden = false; }
+}
+
+function element(tag, text) {
+  const node = document.createElement(tag);
+  if (text) node.textContent = text; // textContent keeps user input from being read as HTML
+  return node;
+}
+
+function button(label, onClick) {
+  const node = element("button", label);
+  node.type = "button";
+  node.addEventListener("click", onClick);
+  return node;
+}
+
+function move(id, col, beforeId) {
+  const task = tasks.find(t => t.id === id);
+  if (!task || id === beforeId) return;
+  tasks = tasks.filter(t => t !== task);
+  task.col = col;
+  const index = tasks.findIndex(t => t.id === beforeId);
+  tasks.splice(index < 0 ? tasks.length : index, 0, task);
+  update();
+}
+
+function card(task) {
+  const li = element("li");
+  li.draggable = true;
+  li.dataset.id = task.id;
+  li.append(element("p", task.text));
+  const keys = Object.keys(COLUMNS);
+  const at = keys.indexOf(task.col);
+  if (at > 0) li.append(button("Move to " + COLUMNS[keys[at - 1]], () => move(task.id, keys[at - 1])));
+  if (at < keys.length - 1) li.append(button("Move to " + COLUMNS[keys[at + 1]], () => move(task.id, keys[at + 1])));
+  li.append(button("Delete", () => { tasks = tasks.filter(t => t.id !== task.id); update(); }));
+  li.addEventListener("dragstart", e => e.dataTransfer.setData("text/plain", task.id));
+  return li;
+}
+
+function render() {
+  board.replaceChildren(...Object.entries(COLUMNS).map(([col, name]) => {
+    const section = element("section");
+    section.dataset.col = col;
+    const mine = tasks.filter(t => t.col === col);
+    const heading = element("h2", name);
+    heading.append(element("span", String(mine.length)));
+    const list = element("ul");
+    list.append(...mine.map(card));
+    if (!mine.length) list.append(Object.assign(element("p", col === "todo" ? "Add your first task above." : "Drag a task here."), { className: "empty" }));
+    section.append(heading, list);
+    section.addEventListener("dragover", e => { e.preventDefault(); section.classList.add("over"); });
+    section.addEventListener("dragleave", e => { if (!section.contains(e.relatedTarget)) section.classList.remove("over"); });
+    section.addEventListener("drop", e => {
+      e.preventDefault();
+      section.classList.remove("over");
+      move(e.dataTransfer.getData("text/plain"), col, e.target.closest("li")?.dataset.id);
+    });
+    return section;
+  }));
+}
+
+function update() { save(); render(); }
+
+document.getElementById("add").addEventListener("submit", e => {
+  e.preventDefault();
+  const input = document.getElementById("text");
+  const text = input.value.trim();
+  if (!text) return;
+  tasks.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2), text, col: "todo" });
+  input.value = "";
+  update();
+});
+
+render();
+</script>
+</body>
+</html>
